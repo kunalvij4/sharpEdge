@@ -96,6 +96,27 @@ def test_prepared_responses_match_existing_contract(prepared, clock, age, odds_f
         assert "_storage" not in response.text
 
 
+@pytest.mark.parametrize("endpoint", ["odds?markets=h2h,player_points", "props?markets=player_points"])
+def test_quote_collection_time_is_opt_in_and_matches_storage_paths(prepared, clock, endpoint):
+    redis, sql, settings, event_id = prepared
+    headers = {"X-API-Key": "fixture-key"}
+    url = f"/v1/events/{event_id}/{endpoint}"
+    with (
+        TestClient(create_app(settings, sql, clock)) as old,
+        TestClient(create_app(settings, redis, clock)) as new,
+    ):
+        default = old.get(url, headers=headers).json()
+        sql_payload = old.get(url + "&includeQuoteFreshness=true", headers=headers).json()
+        redis_payload = new.get(url + "&includeQuoteFreshness=true", headers=headers).json()
+    assert sql_payload == redis_payload
+
+    def outcomes(payload):
+        return [o for b in payload["bookmakers"] for m in b["markets"] for o in m["outcomes"]]
+
+    assert outcomes(default) and all("collected_at" not in o for o in outcomes(default))
+    assert all(o["collected_at"] == wire_time(clock.now()) for o in outcomes(sql_payload))
+
+
 @pytest.mark.parametrize("backend", ["sql", "redis"])
 @pytest.mark.parametrize("odds_format", ["american", "decimal"])
 @pytest.mark.parametrize("age", [0, 91, 601])

@@ -158,6 +158,9 @@ def create_app(settings=None, repository=None, clock=None):
             includeBetLinks: Annotated[
                 bool, Query(description="Include fresh selection URLs and provider IDs for link generation")
             ] = False,
+            includeQuoteFreshness: Annotated[
+                bool, Query(description="Include each outcome's collection time")
+            ] = False,
         ):
             allowed = {
                 "markets",
@@ -168,6 +171,7 @@ def create_app(settings=None, repository=None, clock=None):
                 "apiKey",
                 "freshOnly",
                 "includeBetLinks",
+                "includeQuoteFreshness",
             }
             if set(request.query_params) - allowed:
                 raise QueryError("Unsupported query parameter")
@@ -179,6 +183,7 @@ def create_app(settings=None, repository=None, clock=None):
                 "end": commenceTimeTo,
                 "fresh_only": freshOnly,
                 "include_bet_links": includeBetLinks,
+                "include_quote_freshness": includeQuoteFreshness,
             }
 
         return filters

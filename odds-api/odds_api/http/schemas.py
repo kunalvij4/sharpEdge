@@ -86,6 +86,7 @@ class OutcomeResponse(BaseModel):
     point: float | None = None
     description: str | None = None
     bet_link: BetLinkResponse | None = None
+    collected_at: datetime | None = None
 
 
 class MarketResponse(BaseModel):

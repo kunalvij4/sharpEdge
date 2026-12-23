@@ -164,6 +164,7 @@ def project_response(
     propline_collected_ttl,
     include_freshness=False,
     include_bet_links=False,
+    include_quote_freshness=False,
     bet365_enabled=True,
     bet365_collected_ttl=600,
 ):
@@ -250,6 +251,8 @@ def project_response(
             },
         )
         outcome = {key: row["outcome"][key] for key in PUBLIC_OUTCOME_FIELDS if key in row["outcome"]}
+        if include_quote_freshness:
+            outcome["collected_at"] = wire_time(quote.get("collected_at"))
         if odds_format == "american":
             outcome["price"] = quote["price"]
         if include_bet_links and (link := bet_link(quote, row["book_key"], fresh)):

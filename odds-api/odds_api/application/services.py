@@ -218,6 +218,7 @@ class OddsQueryService:
         fresh_only=False,
         props_only=False,
         include_bet_links=False,
+        include_quote_freshness=False,
     ):
         documents = self.repository.response_documents(sport, event_id=event_id)
         now = self.clock.now()
@@ -250,6 +251,7 @@ class OddsQueryService:
                 propline_collected_ttl=self.propline_collected_ttl,
                 include_freshness=prop_query,
                 include_bet_links=include_bet_links,
+                include_quote_freshness=include_quote_freshness,
                 bet365_enabled=self.bet365_enabled,
                 bet365_collected_ttl=self.bet365_collected_ttl,
             )
@@ -275,6 +277,7 @@ class OddsQueryService:
         end=None,
         fresh_only=False,
         include_bet_links=False,
+        include_quote_freshness=False,
     ) -> list[dict] | dict:
         if self.prepared_responses:
             return self._prepared_odds(
@@ -287,6 +290,7 @@ class OddsQueryService:
                 end=end,
                 fresh_only=fresh_only,
                 include_bet_links=include_bet_links,
+                include_quote_freshness=include_quote_freshness,
             )
         market_set, book_set = self.validate(sport, markets, bookmakers, start, end)
         prop_query = bool(market_set and any(not is_game_market(market) for market in market_set))
@@ -407,6 +411,8 @@ class OddsQueryService:
                 outcome["point"] = float(q.point)
             if q.description:
                 outcome["description"] = q.description
+            if include_quote_freshness:
+                outcome["collected_at"] = q.collected_at
             if include_bet_links and (link := bet_link(vars(q), row["book_key"], not retained)):
                 outcome["bet_link"] = link
             if outcome not in market["outcomes"]:
