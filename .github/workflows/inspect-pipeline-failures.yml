@@ -1,0 +1,25 @@
+name: Inspect pipeline failures
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Inspect recent league failure types
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          function_name=$(aws cloudformation describe-stack-resource --stack-name retrieve-odds-stack --logical-resource-id RetrieveOddsFunction --query 'StackResourceDetail.PhysicalResourceId' --output text)
+          start_time=$(($(date +%s) * 1000 - 1200000))
+          aws logs filter-log-events --log-group-name "/aws/lambda/$function_name" --start-time "$start_time" --filter-pattern '"Pipeline failed"' --query 'events[].message' --output json
