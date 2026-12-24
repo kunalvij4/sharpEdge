@@ -1,0 +1,43 @@
+name: Enable and verify retrieve odds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  enable-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Remove zero concurrency reservation
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          function_name=$(aws cloudformation describe-stack-resource --stack-name retrieve-odds-stack --logical-resource-id RetrieveOddsFunction --query 'StackResourceDetail.PhysicalResourceId' --output text)
+          reservation=$(aws lambda get-function-concurrency --function-name "$function_name" --query 'ReservedConcurrentExecutions' --output text)
+          if [[ "$reservation" == '0' ]]; then
+            aws lambda delete-function-concurrency --function-name "$function_name"
+            echo 'Removed the zero concurrency reservation.'
+          elif [[ "$reservation" == 'None' ]]; then
+            echo 'No concurrency reservation is set.'
+          else
+            echo 'A nonzero reservation is set; leaving it unchanged.'
+          fi
+          aws lambda get-function-concurrency --function-name "$function_name" --output json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install verification dependency
+        run: python -m pip install boto3
+      - name: Verify deployed pipeline
+        working-directory: lambda/retrieveOdds
+        run: python scripts/verify_deployment.py --stack-name retrieve-odds-stack
