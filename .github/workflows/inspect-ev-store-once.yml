@@ -1,0 +1,74 @@
+name: Inspect EV store (read only)
+on:
+  push:
+    branches: [inspect-ev-store-20261224]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read and privately return a small EV snapshot
+        env:
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python -m pip install --quiet 'redis>=5,<7'
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from redis import Redis
+          
+          try:
+              client = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True, socket_connect_timeout=5, socket_timeout=5)
+              entries = client.hgetall("EV")
+              now = datetime.now(timezone.utc)
+              samples = []
+              summary = []
+              excluded = {"PrizePicks", "Underdog", "Underdog Fantasy", "DraftKings Pick6"}
+              for field, raw in entries.items():
+                  doc = json.loads(raw)
+                  rows = doc.get("opportunities", [])
+                  summary.append({"field": field, "count": len(rows), "updated_at": doc.get("updated_at")})
+                  for row in rows:
+                      try:
+                          start = datetime.fromisoformat(row.get("time", "").replace("Z", "+00:00"))
+                          if start <= now or row.get("book") in excluded:
+                              continue
+                      except (TypeError, ValueError):
+                          continue
+                      samples.append({k: row.get(k) for k in ("sport", "match", "wager_display", "market", "book", "odds", "ev", "time", "collected_at")})
+                      samples[-1]["snapshot_updated_at"] = doc.get("updated_at")
+              samples.sort(key=lambda row: row["snapshot_updated_at"] or "", reverse=True)
+              data = {"checked_at": now.isoformat(), "snapshots": summary, "sample_bets": samples[:5]}
+              Path(os.environ["RUNNER_TEMP"], "ev-sample.json").write_text(json.dumps(data))
+              client.close()
+          except Exception as error:
+              print("EV inspection failed:", type(error).__name__)
+              raise SystemExit(1)
+          PY
+          cat > "$RUNNER_TEMP/ev-public.pem" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5K82HQiLkeOWS2/FS4FW
+          IZLVWBmE7vvalTF7m9b818iKKxgkRXdpuEQJH/gTZfSjt9tNPXaCqDVOMJu4+o7h
+          dvz9oLBcAQ978ZKLJyjEEjGakQ6GUu8fJxR/SKZqG6CkcMimx2HERmAqFKZcDLYT
+          5Pu7EJeEndxFlzCNh5sssZC60fjDN3KKFTc8NWASqqlQS0DQ1iog8DVPL1W/abei
+          PTRBDYj51Z1zGiMvGmw7p8ITceUP8wLrIZ/8rsBPHqJ6gvQSy+DBomAoqaatm/I1
+          38v14xNMIUhZG67scwH0nz1lEOZIEkDqmK0RjgM5RGohXS9QIx5kFylhQ9NOgOc+
+          bQIDAQAB
+          -----END PUBLIC KEY-----
+          PEM
+          node - <<'NODE'
+          const crypto = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
+          const dir = process.env.RUNNER_TEMP, pub = fs.readFileSync(path.join(dir, 'ev-public.pem'));
+          const key = crypto.randomBytes(32), iv = crypto.randomBytes(12);
+          const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+          const data = fs.readFileSync(path.join(dir, 'ev-sample.json'));
+          const encrypted = Buffer.concat([cipher.update(data), cipher.final()]);
+          const packet = { key:crypto.publicEncrypt({key:pub, oaepHash:'sha256'}, key).toString('base64'),
+            iv:iv.toString('base64'), tag:cipher.getAuthTag().toString('base64'), data:encrypted.toString('base64') };
+          console.log('EV_SNAPSHOT_ENCRYPTED:' + Buffer.from(JSON.stringify(packet)).toString('base64'));
+          NODE
