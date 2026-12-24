@@ -90,6 +90,7 @@ jobs:
           from odds_api.infrastructure.redis_repository import decode_document
 
           link_counts = Counter()
+          quote_freshness = Counter()
           headers = {"X-API-Key": settings.api_keys.get_secret_value().split(",")[0].strip()}
           if settings.storage_backend == "redis":
               for league in settings.collection_leagues:
@@ -107,6 +108,17 @@ jobs:
                       path = f"http://localhost:8000/v1/events/{eid}/odds?markets=all_props&includeBetLinks=true"
                       with urllib.request.urlopen(urllib.request.Request(path, headers=headers), timeout=60) as response:
                           payload = json.load(response)
+                      freshness_path = f"http://localhost:8000/v1/events/{eid}/odds?markets=h2h,spreads&includeQuoteFreshness=true"
+                      with urllib.request.urlopen(urllib.request.Request(freshness_path, headers=headers), timeout=60) as response:
+                          freshness_payload = json.load(response)
+                      quote_freshness["requests"] += 1
+                      for book in freshness_payload["bookmakers"]:
+                          for market in book["markets"]:
+                              for outcome in market["outcomes"]:
+                                  quote_freshness["outcomes"] += 1
+                                  quote_freshness["timestamps_present"] += "collected_at" in outcome
+                                  quote_freshness["timestamps_non_null"] += bool(outcome.get("collected_at"))
+                                  assert "collected_at" in outcome
                       for book in payload["bookmakers"]:
                           for market in book["markets"]:
                               for outcome in market["outcomes"]:
@@ -119,6 +131,7 @@ jobs:
                                   if url.hostname in {"gambly.com", "www.gambly.com"}:
                                       link_counts["attributed_unabated_links"] += parse_qs(url.query).get("utm_campaign") == ["sharpedge"]
           result["returned_links"] = dict(link_counts)
+          result["quote_freshness"] = dict(quote_freshness)
           if settings.storage_backend == "redis":
               result["collector"] = json.loads(repository.client.get(repository.key("collector")) or "{}")
               result["failures"] = repository.client.hgetall(repository.key("failures"))
