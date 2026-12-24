@@ -334,6 +334,54 @@ def test_collector_stores_compressed_public_hierarchy_and_single_event_read_skip
     assert calls == [key]
 
 
+@pytest.mark.parametrize("described_game_quote", [False, True])
+def test_college_game_odds_keep_player_context_only_when_needed(
+    prepared, clock, monkeypatch, described_game_quote
+):
+    from odds_api.application import prepared_odds
+
+    redis, _, _, event_id = prepared
+    document = copy.deepcopy(decode_document(redis.client.get(redis.key("event:" + event_id))))
+    document["sport_key"] = "ncaaf_football"
+    document["_storage"]["event"].update(league_key="ncaaf_football", home="Alabama", away="Auburn")
+    game = next(m for b in document["bookmakers"] for m in b["markets"] if m["key"] == "h2h")
+    props = next(m for b in document["bookmakers"] for m in b["markets"] if m["key"] == "player_points")
+    if described_game_quote:
+        game["outcomes"][0]["description"] = "Sample Player"
+        props["outcomes"][0]["description"] = "Sample Player (Alabama)"
+    original = prepared_odds.consolidate_rows
+    captured = []
+
+    def capture(rows, events):
+        captured.extend(row["quote"]["market"] for row in rows)
+        return original(rows, events)
+
+    monkeypatch.setattr(prepared_odds, "consolidate_rows", capture)
+    result = prepared_odds.project_response(
+        document,
+        now=clock.now(),
+        markets={"h2h"},
+        bookmakers=None,
+        odds_format="decimal",
+        start=None,
+        end=None,
+        fresh_only=False,
+        collected_ttl=90,
+        source_ttl=90,
+        props_cache_ttl=3600,
+        propline_collected_ttl=600,
+    )
+    assert result["bookmakers"]
+    if described_game_quote:
+        assert "player_points" in captured
+        descriptions = [
+            o.get("description") for b in result["bookmakers"] for m in b["markets"] for o in m["outcomes"]
+        ]
+        assert "Sample Player (Alabama)" in descriptions
+    else:
+        assert captured and set(captured) == {"h2h"}
+
+
 @pytest.mark.parametrize("compressed", [False, True])
 def test_legacy_records_are_readable_and_upgrade_losslessly_on_partial_collection(
     prepared, clock, compressed

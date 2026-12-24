@@ -183,6 +183,20 @@ def project_response(
     ):
         return payload
     candidates = []
+    # College player names can require evidence from other markets. Game
+    # selections without descriptions cannot depend on that evidence, so avoid
+    # constructing and sorting every retained player prop for those requests.
+    filter_college_markets = (
+        event["league_key"] in COLLEGE_LEAGUES
+        and markets is not None
+        and not any(
+            outcome.get("description", outcome["_storage"].get("description"))
+            for book in document["bookmakers"]
+            for market in book["markets"]
+            if market["key"] in markets
+            for outcome in market["outcomes"]
+        )
+    )
     for stored_book in document["bookmakers"]:
         if stored_book["key"] == "bet365" and not bet365_enabled:
             continue
@@ -196,7 +210,7 @@ def project_response(
         ):
             continue
         for market in stored_book["markets"]:
-            if early_filter and markets and market["key"] not in markets:
+            if (early_filter or filter_college_markets) and markets and market["key"] not in markets:
                 continue
             for outcome in market["outcomes"]:
                 metadata = outcome["_storage"]
