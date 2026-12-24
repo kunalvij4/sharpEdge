@@ -1,0 +1,31 @@
+name: Inspect Lambda concurrency
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Inspect account and function concurrency
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          function_name=$(aws cloudformation describe-stack-resource --stack-name retrieve-odds-stack --logical-resource-id RetrieveOddsFunction --query 'StackResourceDetail.PhysicalResourceId' --output text)
+          echo 'Account concurrency limits:'
+          aws lambda get-account-settings --query 'AccountLimit.{total:ConcurrentExecutions,unreserved:UnreservedConcurrentExecutions}' --output json
+          echo 'Function concurrency reservation:'
+          aws lambda get-function-concurrency --function-name "$function_name" --output json
+          echo 'Function deployment state:'
+          aws lambda get-function-configuration --function-name "$function_name" --query '{State:State,LastUpdateStatus:LastUpdateStatus,StateReasonCode:StateReasonCode}' --output json
+          echo 'Recent regional concurrent executions:'
+          aws cloudwatch get-metric-statistics --namespace AWS/Lambda --metric-name ConcurrentExecutions --start-time "$(date -u -d '15 minutes ago' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 300 --statistics Maximum --query 'Datapoints[].{time:Timestamp,maximum:Maximum}' --output json
