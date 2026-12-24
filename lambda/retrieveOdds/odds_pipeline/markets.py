@@ -34,7 +34,7 @@ def iter_quotes(league, game):
         "commence_time": game["commence_time"],
     }
 
-    def make(category, market, book, side, selection, price, line=None, player=None, liquidity=None, bet_link=None):
+    def make(category, market, book, side, selection, price, line=None, player=None, liquidity=None, bet_link=None, collected_at=None):
         odds = number(price)
         if not book or odds is None or odds <= 1:
             return None
@@ -43,6 +43,7 @@ def iter_quotes(league, game):
             "side": side, "selection": selection, "odds": odds,
             "line": line, "player": player, "liquidity": number(liquidity),
             "bet_link": dict(bet_link) if isinstance(bet_link, dict) else None,
+            "collected_at": collected_at,
         }
 
     for category, data in game.get("markets", {}).items():
@@ -64,7 +65,7 @@ def iter_quotes(league, game):
                 for side, selection, price_key, line in sides:
                     quote = make(category, category, book, side, selection, prices.get(price_key), line,
                                  liquidity=prices.get(price_key.replace("_odds", "_liquidity")),
-                                 bet_link=prices.get(f"{side}_bet_link"))
+                                 bet_link=prices.get(f"{side}_bet_link"), collected_at=prices.get(f"{side}_collected_at"))
                     if quote is not None:
                         yield quote
         elif category == "props":
@@ -78,7 +79,7 @@ def iter_quotes(league, game):
                             for side in ("over", "under"):
                                 quote = make("props", market, book, side, side.title(), prices.get(f"{side}_odds"), line, player,
                                              liquidity=prices.get(f"{side}_liquidity"),
-                                             bet_link=prices.get(f"{side}_bet_link"))
+                                             bet_link=prices.get(f"{side}_bet_link"), collected_at=prices.get(f"{side}_collected_at"))
                                 if quote is not None:
                                     yield quote
 

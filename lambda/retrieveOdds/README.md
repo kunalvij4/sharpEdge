@@ -48,6 +48,13 @@ with `stored: false`.
 Every EV and arbitrage record contains **`event_id`**. EV `id` remains a stable
 identifier for the event, market, player, line, bookmaker, and selection.
 
+Each displayed quote can include its own `collected_at`. EV comparison prices
+carry their own times, and arbitrage uses `collected_at1` and `collected_at2`.
+These are collection times for the individual prices, not freshness guarantees
+for the EV model. Missing times remain unavailable. Deploy the odds API with
+`includeQuoteFreshness` support before this Lambda: the existing API rejects
+unknown parameters. Deploy the website after the pipeline is producing snapshots.
+
 ### Sportsbook links from the odds pull
 
 The Lambda requests `includeBetLinks=true` from the in-house API. Deploy the

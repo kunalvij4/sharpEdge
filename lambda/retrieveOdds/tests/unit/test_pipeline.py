@@ -145,6 +145,41 @@ def test_event_ids_prevent_same_team_rematches_from_colliding(runtime):
     assert {bet["event_id"] for bet in arb["moneyline"]} == {"NBA-first", "NBA-second"}
 
 
+def test_quote_times_follow_selected_book_and_side_through_calculation(runtime):
+    _, api, *_ = runtime
+    raw = raw_event("NBA")
+    for book_index, book in enumerate(raw["bookmakers"]):
+        for market in book["markets"]:
+            for side_index, outcome in enumerate(market["outcomes"]):
+                outcome["collected_at"] = f"2026-10-26T17:{book_index * 10 + side_index:02d}:00Z"
+    ev, arb = importlib.import_module("odds_pipeline.engine").calculate("NBA", api.parse_all_markets_odds([raw]))
+    times = {(book["title"], outcome["name"]): outcome["collected_at"]
+             for book in raw["bookmakers"] for outcome in book["markets"][0]["outcomes"]}
+    assert ev["moneyline"] and arb["moneyline"]
+    for row in ev["moneyline"]:
+        assert row["collected_at"] == times[row["book"], row["bet"]]
+        for quote in row["other_books"]:
+            assert quote["collected_at"] == times[quote["book"], row["bet"]]
+    for row in arb["moneyline"]:
+        assert row["collected_at1"] == times[row["book1"], row["side1"]]
+        assert row["collected_at2"] == times[row["book2"], row["side2"]]
+
+
+def test_props_collection_times_remain_attached_to_their_sides():
+    collect = importlib.import_module("odds_pipeline.collect")
+    api = Mock()
+    api.get_event_odds.return_value = {"bookmakers": [{"title": "FanDuel", "markets": [{
+        "key": "player_points", "outcomes": [
+            {"name": "Over", "description": "Player", "point": 20.5, "price": 2.2, "collected_at": "2026-10-26T17:01:00Z"},
+            {"name": "Under", "description": "Player", "point": 20.5, "price": 2.1},
+        ]}]}]}
+    games = {"event": {"event_id": "event"}}
+    collect.fetch_and_attach_player_props(api, "basketball_nba", games)
+    book = games["event"]["markets"]["props"]["player_points"]["Player"]["20.5"]["FanDuel"]
+    assert book["over_collected_at"] == "2026-10-26T17:01:00Z"
+    assert book.get("under_collected_at") is None
+
+
 def test_different_spread_and_total_lines_cannot_create_false_arbitrage(runtime):
     _, api, *_ = runtime
     raw = raw_event("NBA")

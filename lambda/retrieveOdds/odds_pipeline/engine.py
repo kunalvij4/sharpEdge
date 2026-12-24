@@ -92,6 +92,7 @@ def calculate(league, games):
                 "side1": first["selection"], "side2": second["selection"],
                 "book1": first["book"], "book2": second["book"],
                 "odds1": first["odds"], "odds2": second["odds"],
+                "collected_at1": first.get("collected_at"), "collected_at2": second.get("collected_at"),
                 "line1": first["line"], "line2": second["line"],
                 "player": first["player"], "line": identity[-1],
                 "arb_margin": round((1 - inverse_total) * 100, 3),
@@ -114,12 +115,12 @@ def calculate(league, games):
                     continue
                 opposite_quote = by_side[opposite][0]
                 others = [
-                    {"book": other["book"], "odds": other["odds"],
+                    {"book": other["book"], "odds": other["odds"], "collected_at": other.get("collected_at"),
                      **({"bet_link": dict(other["bet_link"])} if other.get("bet_link") else {})}
                     for other in by_side[side] if other["book"] != quote["book"]
                 ]
                 opposite_books = [
-                    {"book": other["book"], "odds": other["odds"]}
+                    {"book": other["book"], "odds": other["odds"], "collected_at": other.get("collected_at")}
                     for other in by_side[opposite] if other["book"] != quote["book"]
                 ]
                 result = {
@@ -127,6 +128,7 @@ def calculate(league, games):
                     "bet": quote["selection"], "opposite_bet": opposite_quote["selection"],
                     "wager_display": display(quote), "opposite_wager_display": display(opposite_quote),
                     "line": quote["line"], "odds": quote["odds"], "ev": value,
+                    "collected_at": quote.get("collected_at"),
                     "kelly": kelly(probability, quote["odds"]), "fair_prob": probability,
                     "other_books": others,
                 }
@@ -134,14 +136,14 @@ def calculate(league, games):
                     result["bet_link"] = dict(quote["bet_link"])
                 if category == "moneyline" and side == "home":
                     same_book_away = next((other for other in by_side[opposite] if other["book"] == quote["book"]), opposite_quote)
-                    result.update(away_odds=same_book_away["odds"], away_other_books=opposite_books)
+                    result.update(away_odds=same_book_away["odds"], away_collected_at=same_book_away.get("collected_at"), away_other_books=opposite_books)
                 if category == "props":
                     weight = model._get_dynamic_weights([other["book"] for other in quotes]).get(quote["book"], 0)
                     result.update(
                         player=quote["player"], bet_type=side.upper(),
                         book_tier="Sharp" if weight >= 0.15 else "Recreational" if weight > 0 else "Unweighted",
-                        over_other_books=[{"book": other["book"], "odds": other["odds"]} for other in by_side["over"]],
-                        under_other_books=[{"book": other["book"], "odds": other["odds"]} for other in by_side["under"]],
+                        over_other_books=[{"book": other["book"], "odds": other["odds"], "collected_at": other.get("collected_at")} for other in by_side["over"]],
+                        under_other_books=[{"book": other["book"], "odds": other["odds"], "collected_at": other.get("collected_at")} for other in by_side["under"]],
                     )
                 ev[category].append(result)
 
