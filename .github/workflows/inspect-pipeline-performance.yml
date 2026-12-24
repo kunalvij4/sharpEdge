@@ -1,0 +1,81 @@
+name: Inspect pipeline performance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST || '45.76.8.244' }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'root' }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_PROJECT: ${{ vars.DEPLOY_PROJECT || 'in-house-odds' }}
+    steps:
+      - name: Time a small number of local API reads
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_PASSWORD: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
+          [[ "$DEPLOY_PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+          umask 077
+          mkdir -p "$RUNNER_TEMP/perf"
+          trap 'rm -f -- "$RUNNER_TEMP/perf/key" "$RUNNER_TEMP/perf/known_hosts" "$RUNNER_TEMP/perf/askpass"' EXIT
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/perf/known_hosts"
+          ssh_options=(-p "$DEPLOY_PORT" -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/perf/known_hosts" -o ConnectTimeout=15)
+          if [[ -n "$SSH_PRIVATE_KEY" ]]; then
+            printf '%s\n' "$SSH_PRIVATE_KEY" > "$RUNNER_TEMP/perf/key"
+            ssh_options+=(-i "$RUNNER_TEMP/perf/key" -o BatchMode=yes -o IdentitiesOnly=yes)
+          else
+            [[ -n "$SSH_PASSWORD" ]]
+            cat > "$RUNNER_TEMP/perf/askpass" <<'ASKPASS'
+          #!/usr/bin/env bash
+          printf '%s\n' "$SSH_PASSWORD"
+          ASKPASS
+            chmod 700 "$RUNNER_TEMP/perf/askpass"
+            export SSH_ASKPASS="$RUNNER_TEMP/perf/askpass" SSH_ASKPASS_REQUIRE=force DISPLAY=odds-inspect
+            ssh_options+=(-o BatchMode=no -o PubkeyAuthentication=no -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1)
+          fi
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          container=$(ssh "${ssh_options[@]}" "$target" "docker ps --filter 'label=com.docker.compose.project=$DEPLOY_PROJECT' --filter 'label=com.docker.compose.service=api' --format '{{.ID}}'")
+          [[ "$container" =~ ^[0-9a-f]{12,64}$ ]]
+          cat > "$RUNNER_TEMP/perf/measure.py" <<'PY'
+          import json
+          import time
+          import urllib.request
+          from odds_api.infrastructure.config import Settings
+
+          settings = Settings()
+          headers = {"X-API-Key": settings.api_keys.get_secret_value().split(",")[0].strip()}
+          def measure(label, path):
+              started = time.monotonic()
+              try:
+                  request = urllib.request.Request("http://localhost:8000/v1" + path, headers=headers)
+                  with urllib.request.urlopen(request, timeout=45) as response:
+                      payload = json.load(response)
+                  print(json.dumps({"label": label, "seconds": round(time.monotonic() - started, 2),
+                                    "count": len(payload) if isinstance(payload, list) else None}), flush=True)
+                  return payload
+              except Exception as error:
+                  print(json.dumps({"label": label, "seconds": round(time.monotonic() - started, 2),
+                                    "error_type": type(error).__name__}), flush=True)
+                  return None
+
+          for sport in ("nba_basketball", "ncaaf_football", "ncaab_basketball"):
+              events = measure(sport + ":events", "/sports/" + sport + "/events")
+              measure(sport + ":game_odds", "/sports/" + sport + "/odds?markets=h2h,spreads&includeBetLinks=true&includeQuoteFreshness=true")
+              if events:
+                  measure(sport + ":sample_props", "/events/" + events[0]["id"] + "/odds?markets=all_props&freshOnly=true&includeBetLinks=true&includeQuoteFreshness=true")
+          PY
+          ssh "${ssh_options[@]}" "$target" "docker exec -i '$container' python -" < "$RUNNER_TEMP/perf/measure.py"
