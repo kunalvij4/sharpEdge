@@ -39,6 +39,7 @@ jobs:
               fantasy = {"prizepicks", "underdog", "underdog fantasy", "draftkings pick6"}
               preferred = ("fanduel", "draftkings", "betmgm", "caesars", "betrivers", "fanatics", "hard rock")
               selected = []
+              prop_events = {}
               counts = {"total": 0, "fresh_and_complete": 0}
               for field, raw in entries.items():
                   doc = json.loads(raw)
@@ -52,6 +53,11 @@ jobs:
                       if (row.get("book") or "").lower() in fantasy:
                           continue
                       market = field.split("/")[-1]
+                      if market == "props" and row.get("player") and row.get("match"):
+                          identity = (row.get("sport"), row.get("player"), row.get("time"))
+                          prop_events.setdefault(identity, set()).add(row["match"])
+                      if market != "moneyline":
+                          continue
                       same = row.get("other_books")
                       if not isinstance(same, list) or not all(recent(q.get("collected_at")) for q in same):
                           continue
@@ -83,7 +89,8 @@ jobs:
               docs = {}
               for field, row, updated_at in chosen:
                   docs.setdefault(field, {"updated_at": updated_at, "opportunities": []})["opportunities"].append(row)
-              data = {"checked_at": now.isoformat(), "max_age_minutes": 15, "counts": counts, "docs": docs}
+              conflicts = [{"sport": key[0], "player": key[1], "time": key[2], "matches": sorted(matches)} for key, matches in prop_events.items() if len(matches) > 1][:8]
+              data = {"checked_at": now.isoformat(), "max_age_minutes": 15, "counts": counts, "conflicts": conflicts, "docs": docs}
               Path(os.environ["RUNNER_TEMP"], "ev-sample.json").write_text(json.dumps(data, separators=(",", ":")))
               client.close()
           except Exception as error:
