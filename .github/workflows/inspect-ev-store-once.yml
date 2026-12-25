@@ -58,22 +58,11 @@ jobs:
                           prop_events.setdefault(identity, set()).add(row["match"])
                       if market != "moneyline":
                           continue
-                      same = row.get("other_books")
-                      if not isinstance(same, list) or not all(recent(q.get("collected_at")) for q in same):
-                          continue
-                      if market == "props":
-                          over, under = row.get("over_other_books"), row.get("under_other_books")
-                          if not isinstance(over, list) or not isinstance(under, list) or len(over) < 2 or len(under) < 2:
-                              continue
-                          if not all(recent(q.get("collected_at")) for q in over + under):
-                              continue
-                      elif market == "moneyline":
-                          opposite = row.get("away_other_books")
-                          if not recent(row.get("away_collected_at")) or not isinstance(opposite, list) or not opposite or not all(recent(q.get("collected_at")) for q in opposite):
-                              continue
-                      else:
+                      selection = row.get("bet")
+                      if not isinstance(selection, str) or selection not in (row.get("match") or ""):
                           continue
                       counts["fresh_and_complete"] += 1
+                      row["other_books"] = []
                       selected.append((field, row, doc.get("updated_at")))
               selected.sort(key=lambda item: (0 if any(book in (item[1].get("book") or "").lower() for book in preferred) else 1, item[1].get("time", "")))
               per_league = {}
