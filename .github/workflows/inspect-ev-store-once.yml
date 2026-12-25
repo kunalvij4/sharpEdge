@@ -42,8 +42,24 @@ jobs:
                           continue
                       samples.append({k: row.get(k) for k in ("sport", "match", "wager_display", "market", "book", "odds", "ev", "time", "collected_at")})
                       samples[-1]["snapshot_updated_at"] = doc.get("updated_at")
-              samples.sort(key=lambda row: row["snapshot_updated_at"] or "", reverse=True)
-              data = {"checked_at": now.isoformat(), "snapshots": summary, "sample_bets": samples[:5]}
+              books = {}
+              for row in samples:
+                  book = row.get("book") or "unknown"
+                  books[book] = books.get(book, 0) + 1
+              preferred = ("fanduel", "draftkings", "betmgm", "caesars", "betrivers", "pinnacle", "betonline", "bovada", "fanatics", "espn bet", "hard rock")
+              samples.sort(key=lambda row: (row.get("sport") or "", row.get("market") or "", row.get("time") or ""))
+              selected = []
+              per_sport_book = {}
+              for row in samples:
+                  book = (row.get("book") or "").lower()
+                  if not any(name in book for name in preferred):
+                      continue
+                  group = (row.get("sport"), book)
+                  if per_sport_book.get(group, 0) >= 2:
+                      continue
+                  per_sport_book[group] = per_sport_book.get(group, 0) + 1
+                  selected.append(row)
+              data = {"checked_at": now.isoformat(), "snapshots": summary, "books": books, "sample_bets": selected[:35]}
               Path(os.environ["RUNNER_TEMP"], "ev-sample.json").write_text(json.dumps(data))
               client.close()
           except Exception as error:
