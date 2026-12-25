@@ -12,12 +12,16 @@ jobs:
       - name: Read and privately return a small EV snapshot
         env:
           REDIS_URL: ${{ secrets.REDIS_URL }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          ODDS_API_BASE_URL: ${{ vars.ODDS_API_BASE_URL }}
         shell: bash
         run: |
           set -Eeuo pipefail
           python -m pip install --quiet 'redis>=5,<7'
           python - <<'PY'
           import json, os
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
           from datetime import datetime, timedelta, timezone
           from pathlib import Path
           from redis import Redis
@@ -62,19 +66,59 @@ jobs:
                       if not isinstance(selection, str) or selection not in (row.get("match") or ""):
                           continue
                       counts["fresh_and_complete"] += 1
-                      row["other_books"] = []
                       selected.append((field, row, doc.get("updated_at")))
               selected.sort(key=lambda item: (0 if any(book in (item[1].get("book") or "").lower() for book in preferred) else 1, item[1].get("time", "")))
               per_league = {}
               chosen = []
+              seen_events = set()
               for item in selected:
                   league = item[0].split("/")[0]
+                  event_id = item[1].get("event_id")
+                  if not event_id or event_id in seen_events:
+                      continue
                   if per_league.get(league, 0) >= 12:
                       continue
                   per_league[league] = per_league.get(league, 0) + 1
                   chosen.append(item)
+                  seen_events.add(event_id)
                   if len(chosen) >= 45:
                       break
+              # Read the existing collector's game market for both sides. Match
+              # event ID and team names exactly and keep each outcome's own time.
+              api = os.environ.get("ODDS_API_BASE_URL", "").rstrip("/")
+              api_key = os.environ.get("ODDS_API_KEY", "")
+              if api.startswith("https://") and api_key:
+                  for field, row, _ in chosen:
+                      try:
+                          url = api + "/v1/events/" + quote(str(row["event_id"]), safe="") + "/odds?markets=h2h&oddsFormat=decimal&includeQuoteFreshness=true&includeBetLinks=true&freshOnly=true"
+                          request = Request(url, headers={"X-API-Key": api_key})
+                          with urlopen(request, timeout=15) as response:
+                              event = json.load(response)
+                          names = {row.get("bet"), row.get("opposite_bet")}
+                          if (event.get("id") != row["event_id"] or len(names) != 2 or None in names
+                              or names != {event.get("home_team"), event.get("away_team")}
+                              or row.get("match") != f'{event.get("away_team")} vs {event.get("home_team")}'):
+                              continue
+                          same, opposite = [], []
+                          for book in event.get("bookmakers", []):
+                              for market in book.get("markets", []):
+                                  outcomes = market.get("outcomes", [])
+                                  if market.get("key") != "h2h" or len(outcomes) != 2 or {o.get("name") for o in outcomes} != names:
+                                      continue
+                                  for outcome in outcomes:
+                                      if not recent(outcome.get("collected_at")) or not book.get("title"):
+                                          continue
+                                      q = {"book": book["title"], "odds": outcome.get("price"), "collected_at": outcome["collected_at"]}
+                                      if isinstance(outcome.get("bet_link"), dict):
+                                          q["bet_link"] = outcome["bet_link"]
+                                      (same if outcome["name"] == row["bet"] else opposite).append(q)
+                          if same:
+                              row["other_books"] = (row.get("other_books") or []) + same
+                          if opposite:
+                              row["opposite_books"] = opposite
+                      except Exception:
+                          # The EV snapshot remains usable if the collector is unavailable.
+                          continue
               docs = {}
               for field, row, updated_at in chosen:
                   docs.setdefault(field, {"updated_at": updated_at, "opportunities": []})["opportunities"].append(row)
